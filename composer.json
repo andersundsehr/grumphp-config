@@ -96,6 +96,6 @@
   },
   "require-typo3": {
     "saschaegerer/phpstan-typo3": "^2.0.0 || ^3.0.1",
-    "ssch/typo3-rector": "^3.1.0"
+    "ssch/typo3-rector": "^3.18.0"
   }
 }
