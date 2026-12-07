@@ -18,6 +18,7 @@ use Rector\Configuration\Option;
 use Rector\Configuration\Parameter\SimpleParameterProvider;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
+use RuntimeException;
 use SplFileInfo;
 use Symfony\Component\Console\Input\ArgvInput;
 use Symfony\Component\Console\Output\BufferedOutput;
@@ -487,6 +488,41 @@ final class PartialCommandTest extends TestCase
         self::assertSame([], glob($this->project->progressDirectory . '/tmp-*'), 'rector-p must remove its temporary directory');
     }
 
+    /**
+     * a file in place of the progress directory: no directory can be created in it, also not as root
+     */
+    public function testFailsIfTheListingDirectoryCanNotBeCreated(): void
+    {
+        rmdir($this->project->progressDirectory);
+        touch($this->project->progressDirectory);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Could not create the listing directory ' . $this->project->progressDirectory . '/tmp-');
+        $this->expectExceptionCode(1791530010);
+
+        $this->runRectorP([]);
+    }
+
+    /**
+     * rector may write into the cache directory while the files are listed, rector-p must remove it with its content
+     */
+    public function testRemovesTheListingDirectoryWithTheContentOfTheRectorCache(): void
+    {
+        $this->writeCacheWritingConfig();
+
+        $result = $this->runRectorP(['-c', 'cache-writing.php']);
+
+        self::assertSame(0, $result['exitCode'], $result['output']);
+        self::assertStringContainsString('Total files 2', $result['output']);
+        $cacheDirectories = file($this->project->directory . '/cache-directories.log', FILE_IGNORE_NEW_LINES) ?: [];
+        self::assertNotSame([], $cacheDirectories, 'the config must write into the rector cache while the files are listed');
+        foreach ($cacheDirectories as $cacheDirectory) {
+            self::assertStringStartsWith($this->project->progressDirectory . '/tmp-', $cacheDirectory);
+        }
+
+        self::assertSame([], glob($this->project->progressDirectory . '/tmp-*'), 'rector-p must remove its temporary directory');
+    }
+
     public function testNextChunkCommandQuotesTheBinaryIfNeeded(): void
     {
         $result = $this->runRectorP(['--chunk', '1/2'], binary: '/my project/vendor/bin/rector-p');
@@ -597,6 +633,36 @@ final class PartialCommandTest extends TestCase
     {
         $paths = implode(', ', array_map(static fn(string $path): string => "__DIR__ . '/" . $path . "'", $paths));
         file_put_contents($this->project->directory . '/paths.php', '<?php return ' . RectorConfig::class . '::configure()->withPaths([' . $paths . ']);');
+    }
+
+    /**
+     * a config that writes a nested entry into the rector cache when rector finds the files,
+     * like a rector version that fills its cache while the container is built.
+     * Every cache directory it wrote into is logged to cache-directories.log.
+     */
+    private function writeCacheWritingConfig(): void
+    {
+        $config = <<<'PHP'
+            <?php
+            use Rector\Config\RectorConfig;
+            use Rector\Configuration\Option;
+            use Rector\Configuration\Parameter\SimpleParameterProvider;
+            use Rector\FileSystem\FilesFinder;
+
+            return static function (RectorConfig $rectorConfig): void {
+                $rectorConfig->paths([__DIR__ . '/src']);
+                $rectorConfig->afterResolving(FilesFinder::class, static function (): void {
+                    $cacheDirectory = SimpleParameterProvider::provideStringParameter(Option::CACHE_DIR);
+                    if (!is_dir($cacheDirectory . '/0a')) {
+                        mkdir($cacheDirectory . '/0a', 0777, true);
+                    }
+
+                    file_put_contents($cacheDirectory . '/0a/entry.php', '<?php return [];');
+                    file_put_contents(__DIR__ . '/cache-directories.log', $cacheDirectory . PHP_EOL, FILE_APPEND);
+                });
+            };
+            PHP;
+        file_put_contents($this->project->directory . '/cache-writing.php', $config);
     }
 
     private function useRealRector(): void
