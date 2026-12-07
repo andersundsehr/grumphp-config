@@ -65,7 +65,7 @@ final class PartialCommand extends Command
     }
 
     /**
-     * @throws RuntimeException if the listing config can not be written
+     * @throws RuntimeException if the listing directory can not be created or the listing config can not be written
      */
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
@@ -88,7 +88,11 @@ final class PartialCommand extends Command
         $paths = $sources ?: $this->configuredPaths();
 
         $listingDirectory = $this->cache->temporaryDirectory();
-        mkdir($listingDirectory);
+        // without the error suppression, a failing mkdir also emits a warning next to the exception
+        if (!@mkdir($listingDirectory)) {
+            throw new RuntimeException('Could not create the listing directory ' . $listingDirectory, 1791530010);
+        }
+
         try {
             $rectorContainer = $this->createListingContainer($bootstrapConfigs, $listingDirectory);
 
@@ -270,18 +274,31 @@ final class PartialCommand extends Command
 
     private function removeListingDirectory(string $listingDirectory): void
     {
-        // listing the files leaves the cache directory empty
-        $cacheDirectory = $listingDirectory . '/' . self::LISTING_CACHE_DIRECTORY;
-        if (is_dir($cacheDirectory)) {
-            rmdir($cacheDirectory);
+        // listing the files may leave entries in the cache directory, so the content is removed with the directory
+        $this->removeDirectory($listingDirectory);
+    }
+
+    private function removeDirectory(string $directory): void
+    {
+        foreach (scandir($directory) ?: [] as $entry) {
+            if ($entry === '.') {
+                continue;
+            }
+
+            if ($entry === '..') {
+                continue;
+            }
+
+            $path = $directory . '/' . $entry;
+            if (is_dir($path) && !is_link($path)) {
+                $this->removeDirectory($path);
+                continue;
+            }
+
+            unlink($path);
         }
 
-        $listingConfigFile = $listingDirectory . '/' . self::LISTING_CONFIG_FILE;
-        if (is_file($listingConfigFile)) {
-            unlink($listingConfigFile);
-        }
-
-        rmdir($listingDirectory);
+        rmdir($directory);
     }
 
     /**
