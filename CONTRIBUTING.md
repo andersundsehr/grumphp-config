@@ -154,7 +154,7 @@ Commit subjects use the TYPO3 prefixes `[FEATURE]`, `[BUGFIX]` and `[TASK]`. The
 
 Rector removes deprecated classes, constants and rules in minor releases. For example, Rector 2.9.0 removed `SetList::PHP_*` and rules that `ssch/typo3-rector` still used.
 
-- `composer.json` and `packages/rector-p/composer.json` require Rector with a caret constraint (`^2.8.0`).
+- `composer.json` and `packages/rector-p/composer.json` require Rector with a caret constraint (`^2.9.3`). Rector 2.9.3 is the first version that works with PHPStan 2.4 (rectorphp/rector#9986) and requires it.
 - The grumphp workflow also runs every night. There is no `composer.lock`, so it installs the newest Rector and shows when a new version breaks this repository, with and without TYPO3.
 - `phpstan/phpstan-deprecation-rules` reports deprecated Rector classes and constants that this repository uses, before Rector removes them. It does not check other packages such as `ssch/typo3-rector`.
 - If a new Rector version breaks something that can not be fixed here, report it to the package that has to fix it. Example: `ssch/typo3-rector` 3.17.0 uses `Rector\Transform\ValueObject\MethodCallToStaticCall`, which Rector 2.9.0 removed (sabbelasichon/typo3-rector#4957). Version 3.18.0 fixes it, so `require-typo3` in `composer.json` installs at least that version in TYPO3 projects.
