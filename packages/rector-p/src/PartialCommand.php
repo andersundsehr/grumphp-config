@@ -9,6 +9,7 @@ use Andersundsehr\RectorP\Dto\Task;
 use Andersundsehr\RectorP\Exception\StopException;
 use Andersundsehr\RectorP\Helper\TimeHelper;
 use InvalidArgumentException;
+use RuntimeException;
 use Rector\Bootstrap\RectorConfigsResolver;
 use Rector\Config\RectorConfig;
 use Rector\Configuration\Option;
@@ -29,6 +30,10 @@ use Symfony\Component\Console\Question\ChoiceQuestion;
 
 final class PartialCommand extends Command
 {
+    private const LISTING_CONFIG_FILE = 'rector-p-listing.php';
+
+    private const LISTING_CACHE_DIRECTORY = 'rector-cache';
+
     private InputInterface $input;
 
     private OutputInterface $output;
@@ -59,6 +64,9 @@ final class PartialCommand extends Command
         $this->addOption(Option::CONFIG, 'c', InputOption::VALUE_REQUIRED, 'Path to config file', getcwd() . '/rector.php');
     }
 
+    /**
+     * @throws RuntimeException if the listing config can not be written
+     */
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $this->input = $input;
@@ -78,22 +86,29 @@ final class PartialCommand extends Command
 
         $sources = $this->input->getArgument(Option::SOURCE);
         $paths = $sources ?: $this->configuredPaths();
-        // without the main config file, the container does not check the result cache of the project
-        $rectorContainer = (new RectorContainerFactory())->createFromBootstrapConfigs(new BootstrapConfigs(null, $bootstrapConfigs->getConfigFiles()));
 
-        // rector itself checks the paths of the config
-        $missingPaths = $this->missingPaths($sources, $rectorContainer->get(FilesystemTweaker::class));
-        if ($missingPaths !== []) {
-            $this->output->writeln('<error>These paths match no file or directory: ' . implode(', ', $missingPaths) . '</error>');
-            return self::FAILURE;
+        $listingDirectory = $this->cache->temporaryDirectory();
+        mkdir($listingDirectory);
+        try {
+            $rectorContainer = $this->createListingContainer($bootstrapConfigs, $listingDirectory);
+
+            // rector itself checks the paths of the config
+            $missingPaths = $this->missingPaths($sources, $rectorContainer->get(FilesystemTweaker::class));
+            if ($missingPaths !== []) {
+                $this->output->writeln('<error>These paths match no file or directory: ' . implode(', ', $missingPaths) . '</error>');
+                return self::FAILURE;
+            }
+
+            if ($input->getOption('startOver')) {
+                $this->output->writeln('Starting over (cleared the processed cache)');
+                $this->cache->clear();
+            }
+
+            $allFiles = $this->findFiles($paths, $rectorContainer);
+        } finally {
+            $this->removeListingDirectory($listingDirectory);
         }
 
-        if ($input->getOption('startOver')) {
-            $this->output->writeln('Starting over (cleared the processed cache)');
-            $this->cache->clear();
-        }
-
-        $allFiles = $this->findFiles($paths, $rectorContainer);
         if ($allFiles === []) {
             $this->output->writeln('No files found');
             return self::SUCCESS;
@@ -226,20 +241,47 @@ final class PartialCommand extends Command
     private function findFiles(array $paths, RectorConfig $rectorContainer): array
     {
         $configuration = new Configuration(fileExtensions: SimpleParameterProvider::provideArrayParameter(Option::FILE_EXTENSIONS));
+        return $rectorContainer->get(FilesFinder::class)->findFilesInPaths($paths, $configuration);
+    }
 
-        // rector leaves out files that its result cache marks as unchanged, so the list would depend on earlier runs
-        // and the chunks would shift. rector-p lists the files with an empty cache of its own: its progress decides
-        // which files are left, and the result cache of the project stays as it is.
-        $cacheDirectory = $this->cache->temporaryDirectory();
-        // rector-p creates the directory itself: with an in-memory cache, e.g. rector 2.2 in CI, rector does not create it
-        mkdir($cacheDirectory);
-        SimpleParameterProvider::setParameter(Option::CACHE_DIR, $cacheDirectory);
-        try {
-            return $rectorContainer->get(FilesFinder::class)->findFilesInPaths($paths, $configuration);
-        } finally {
-            // listing the files leaves the directory empty
+    /**
+     * rector leaves out files that its result cache marks as unchanged, so the list would depend on earlier runs
+     * and the chunks would shift. rector-p lists the files with an empty cache of its own: its progress decides
+     * which files are left, and the result cache of the project stays as it is.
+     *
+     * rector builds its result cache together with the container, from the cache directory of the configs.
+     * So a last config points the cache directory into the listing directory.
+     *
+     * @throws RuntimeException if the listing config can not be written
+     */
+    private function createListingContainer(BootstrapConfigs $bootstrapConfigs, string $listingDirectory): RectorConfig
+    {
+        $listingConfigFile = $listingDirectory . '/' . self::LISTING_CONFIG_FILE;
+        $listingConfig = '<?php return static function (' . RectorConfig::class . ' $rectorConfig): void { $rectorConfig->cacheDirectory('
+            . var_export($listingDirectory . '/' . self::LISTING_CACHE_DIRECTORY, true) . '); };';
+        if (file_put_contents($listingConfigFile, $listingConfig) === false) {
+            throw new RuntimeException('Could not write the listing config ' . $listingConfigFile, 1791530006);
+        }
+
+        // without the main config file, the container does not check the result cache of the project
+        $configFiles = [...$bootstrapConfigs->getConfigFiles(), $listingConfigFile];
+        return (new RectorContainerFactory())->createFromBootstrapConfigs(new BootstrapConfigs(null, $configFiles));
+    }
+
+    private function removeListingDirectory(string $listingDirectory): void
+    {
+        // listing the files leaves the cache directory empty
+        $cacheDirectory = $listingDirectory . '/' . self::LISTING_CACHE_DIRECTORY;
+        if (is_dir($cacheDirectory)) {
             rmdir($cacheDirectory);
         }
+
+        $listingConfigFile = $listingDirectory . '/' . self::LISTING_CONFIG_FILE;
+        if (is_file($listingConfigFile)) {
+            unlink($listingConfigFile);
+        }
+
+        rmdir($listingDirectory);
     }
 
     /**
