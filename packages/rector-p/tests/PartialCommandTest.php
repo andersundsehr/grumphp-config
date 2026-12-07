@@ -18,6 +18,7 @@ use Rector\Configuration\Option;
 use Rector\Configuration\Parameter\SimpleParameterProvider;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
+use RuntimeException;
 use SplFileInfo;
 use Symfony\Component\Console\Input\ArgvInput;
 use Symfony\Component\Console\Output\BufferedOutput;
@@ -439,6 +440,7 @@ final class PartialCommandTest extends TestCase
         self::assertSame(1, $result['exitCode'], $result['output']);
         self::assertStringContainsString('These paths match no file or directory: ' . $expected . PHP_EOL, $result['output']);
         self::assertSame([], $this->project->rectorCalls());
+        self::assertSame([], glob($this->project->progressDirectory . '/tmp-*'), 'rector-p must remove its temporary directory also if it stops early');
     }
 
     public function testGlobPatternsAreAccepted(): void
@@ -485,6 +487,67 @@ final class PartialCommandTest extends TestCase
         self::assertStringContainsString('Total files 3', $result['output']);
         self::assertSame($rectorCacheFiles, $this->filesIn($this->project->directory . '/var/rector-cache'));
         self::assertSame([], glob($this->project->progressDirectory . '/tmp-*'), 'rector-p must remove its temporary directory');
+    }
+
+    /**
+     * a file in place of the progress directory: no directory can be created in it, also not as root
+     */
+    public function testFailsIfTheListingDirectoryCanNotBeCreated(): void
+    {
+        rmdir($this->project->progressDirectory);
+        touch($this->project->progressDirectory);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Could not create the listing directory ' . $this->project->progressDirectory . '/tmp-');
+        $this->expectExceptionCode(1791530010);
+
+        $this->runRectorP([]);
+    }
+
+    /**
+     * rector may write into the cache directory while the files are listed, rector-p must remove it with its content
+     */
+    public function testRemovesTheListingDirectoryWithTheContentOfTheRectorCache(): void
+    {
+        $this->writeCacheWritingConfig();
+
+        $result = $this->runRectorP(['-c', 'cache-writing.php']);
+
+        self::assertSame(0, $result['exitCode'], $result['output']);
+        self::assertStringContainsString('Total files 2', $result['output']);
+        $cacheDirectories = file($this->project->directory . '/cache-directories.log', FILE_IGNORE_NEW_LINES) ?: [];
+        self::assertNotSame([], $cacheDirectories, 'the config must write into the rector cache while the files are listed');
+        foreach ($cacheDirectories as $cacheDirectory) {
+            self::assertStringStartsWith($this->project->progressDirectory . '/tmp-', $cacheDirectory);
+        }
+
+        self::assertSame([], glob($this->project->progressDirectory . '/tmp-*'), 'rector-p must remove its temporary directory');
+    }
+
+    /**
+     * a symlink in the rector cache must be removed, the directory it points to must be kept
+     */
+    public function testRemovesASymlinkInTheRectorCacheWithoutFollowingIt(): void
+    {
+        $targetDirectory = $this->project->directory . '/symlink-target';
+        mkdir($targetDirectory);
+        file_put_contents($targetDirectory . '/keep.txt', 'keep');
+        $this->writeSymlinkWritingConfig();
+
+        $result = $this->runRectorP(['-c', 'symlink-writing.php']);
+
+        self::assertSame(0, $result['exitCode'], $result['output']);
+        self::assertStringContainsString('Total files 2', $result['output']);
+        $symlinks = file($this->project->directory . '/symlinks.log', FILE_IGNORE_NEW_LINES) ?: [];
+        self::assertNotSame([], $symlinks, 'the config must create a symlink in the rector cache while the files are listed');
+        foreach ($symlinks as $symlink) {
+            self::assertStringStartsWith($this->project->progressDirectory . '/tmp-', $symlink);
+            self::assertFalse(is_link($symlink), 'rector-p must remove the symlink');
+        }
+
+        self::assertSame([], glob($this->project->progressDirectory . '/tmp-*'), 'rector-p must remove its temporary directory');
+        self::assertDirectoryExists($targetDirectory, 'rector-p must not remove the target of a symlink');
+        self::assertSame('keep', file_get_contents($targetDirectory . '/keep.txt'), 'rector-p must not follow a symlink');
     }
 
     public function testNextChunkCommandQuotesTheBinaryIfNeeded(): void
@@ -597,6 +660,69 @@ final class PartialCommandTest extends TestCase
     {
         $paths = implode(', ', array_map(static fn(string $path): string => "__DIR__ . '/" . $path . "'", $paths));
         file_put_contents($this->project->directory . '/paths.php', '<?php return ' . RectorConfig::class . '::configure()->withPaths([' . $paths . ']);');
+    }
+
+    /**
+     * a config that writes a nested entry into the rector cache when rector finds the files,
+     * like a rector version that fills its cache while the container is built.
+     * Every cache directory it wrote into is logged to cache-directories.log.
+     */
+    private function writeCacheWritingConfig(): void
+    {
+        $config = <<<'PHP_WRAP'
+        <?php
+        use Rector\Config\RectorConfig;
+        use Rector\Configuration\Option;
+        use Rector\Configuration\Parameter\SimpleParameterProvider;
+        use Rector\FileSystem\FilesFinder;
+
+        return static function (RectorConfig $rectorConfig): void {
+            $rectorConfig->paths([__DIR__ . '/src']);
+            $rectorConfig->afterResolving(FilesFinder::class, static function (): void {
+                $cacheDirectory = SimpleParameterProvider::provideStringParameter(Option::CACHE_DIR);
+                if (!is_dir($cacheDirectory . '/0a')) {
+                    mkdir($cacheDirectory . '/0a', 0777, true);
+                }
+
+                file_put_contents($cacheDirectory . '/0a/entry.php', '<?php return [];');
+                file_put_contents(__DIR__ . '/cache-directories.log', $cacheDirectory . PHP_EOL, FILE_APPEND);
+            });
+        };
+        PHP_WRAP;
+        file_put_contents($this->project->directory . '/cache-writing.php', $config);
+    }
+
+    /**
+     * a config that creates a symlink in the rector cache when rector finds the files.
+     * It points to symlink-target in the project, outside of the listing directory of rector-p.
+     * Every symlink it created is logged to symlinks.log.
+     */
+    private function writeSymlinkWritingConfig(): void
+    {
+        $config = <<<'PHP_WRAP'
+        <?php
+        use Rector\Config\RectorConfig;
+        use Rector\Configuration\Option;
+        use Rector\Configuration\Parameter\SimpleParameterProvider;
+        use Rector\FileSystem\FilesFinder;
+
+        return static function (RectorConfig $rectorConfig): void {
+            $rectorConfig->paths([__DIR__ . '/src']);
+            $rectorConfig->afterResolving(FilesFinder::class, static function (): void {
+                $cacheDirectory = SimpleParameterProvider::provideStringParameter(Option::CACHE_DIR);
+                if (!is_dir($cacheDirectory)) {
+                    mkdir($cacheDirectory, 0777, true);
+                }
+
+                $symlink = $cacheDirectory . '/linked';
+                if (!is_link($symlink)) {
+                    symlink(__DIR__ . '/symlink-target', $symlink);
+                    file_put_contents(__DIR__ . '/symlinks.log', $symlink . PHP_EOL, FILE_APPEND);
+                }
+            });
+        };
+        PHP_WRAP;
+        file_put_contents($this->project->directory . '/symlink-writing.php', $config);
     }
 
     private function useRealRector(): void
