@@ -642,26 +642,26 @@ final class PartialCommandTest extends TestCase
      */
     private function writeCacheWritingConfig(): void
     {
-        $config = <<<'PHP'
-            <?php
-            use Rector\Config\RectorConfig;
-            use Rector\Configuration\Option;
-            use Rector\Configuration\Parameter\SimpleParameterProvider;
-            use Rector\FileSystem\FilesFinder;
-
-            return static function (RectorConfig $rectorConfig): void {
-                $rectorConfig->paths([__DIR__ . '/src']);
-                $rectorConfig->afterResolving(FilesFinder::class, static function (): void {
-                    $cacheDirectory = SimpleParameterProvider::provideStringParameter(Option::CACHE_DIR);
-                    if (!is_dir($cacheDirectory . '/0a')) {
-                        mkdir($cacheDirectory . '/0a', 0777, true);
-                    }
-
-                    file_put_contents($cacheDirectory . '/0a/entry.php', '<?php return [];');
-                    file_put_contents(__DIR__ . '/cache-directories.log', $cacheDirectory . PHP_EOL, FILE_APPEND);
-                });
-            };
-            PHP;
+        $config = <<<'PHP_WRAP'
+        <?php
+        use Rector\Config\RectorConfig;
+        use Rector\Configuration\Option;
+        use Rector\Configuration\Parameter\SimpleParameterProvider;
+        use Rector\FileSystem\FilesFinder;
+        
+        return static function (RectorConfig $rectorConfig): void {
+            $rectorConfig->paths([__DIR__ . '/src']);
+            $rectorConfig->afterResolving(FilesFinder::class, static function (): void {
+                $cacheDirectory = SimpleParameterProvider::provideStringParameter(Option::CACHE_DIR);
+                if (!is_dir($cacheDirectory . '/0a')) {
+                    mkdir($cacheDirectory . '/0a', 0777, true);
+                }
+        
+                file_put_contents($cacheDirectory . '/0a/entry.php', '<?php return [];');
+                file_put_contents(__DIR__ . '/cache-directories.log', $cacheDirectory . PHP_EOL, FILE_APPEND);
+            });
+        };
+        PHP_WRAP;
         file_put_contents($this->project->directory . '/cache-writing.php', $config);
     }
 
