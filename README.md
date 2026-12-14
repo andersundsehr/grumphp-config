@@ -142,7 +142,7 @@ The shared [`grumphp.yml`](grumphp.yml) enables these tasks. All tasks run, even
 | `jsonlint` | JSON syntax and duplicate keys |
 | `phpcs` | PHP_CodeSniffer with the PSR-12 standard; only errors count, warnings are ignored |
 | `phpstan` | PHPStan with your `phpstan.neon` |
-| `phplint` | PHP syntax ([php-parallel-lint](https://github.com/php-parallel-lint/PHP-Parallel-Lint)) |
+| `phplint` | PHP syntax ([php-parallel-lint](https://github.com/php-parallel-lint/PHP-Parallel-Lint)); runs in the installation directory of php-parallel-lint, so it also works for a package in the `vendor/` directory of another project (e.g. a git clone of an extension with its own `vendor/`), see below |
 | `xmllint` | XML syntax |
 | `yamllint` | YAML syntax |
 | `xlifflint` | XLIFF files, see [`pluswerk/grumphp-xliff-task`](packages/grumphp-xliff-task) |
@@ -150,6 +150,18 @@ The shared [`grumphp.yml`](grumphp.yml) enables these tasks. All tasks run, even
 | `plus_bom_fixer` | No UTF-8 byte order mark (BOM) in PHP, CSS, SCSS, LESS, JSON, SQL, YAML and TXT files, see [`pluswerk/grumphp-bom-task`](packages/grumphp-bom-task); runs first |
 | `rector` | `rector process --dry-run` with your `rector.php`; triggered by changed PHP files |
 | `fractor` | `fractor process --dry-run` with your `fractor.php`, see [`andersundsehr/grumphp-fractor-task`](packages/grumphp-fractor-task); triggered by changed PHP files |
+
+### phplint in a package inside another project
+
+php-parallel-lint loads every `autoload.php` it finds, also `../../autoload.php` of the directory it runs in. GrumPHP
+starts it in the project. For a package that you develop in the `vendor/` directory of another project (a git clone
+in `vendor/<vendor>/<package>` with its own `vendor/` for the tools), that is the `autoload.php` of the other project:
+two TYPO3 class alias loaders stop it (`Cannot set the alias loader, as it is already registered!`), or the platform
+check of the other project does (another PHP version). The task `phplint` of this configuration
+(`PLUS\GrumPHPConfig\GrumPHP\PhpLintTask`, same name and options as the task of GrumPHP) therefore starts
+php-parallel-lint in its own installation directory, with absolute paths of the files: there it finds only the
+`autoload.php` of its own `vendor/`. Syntax errors are reported with the absolute path. If Composer did not install
+php-parallel-lint (e.g. a phar), it runs like the task of GrumPHP.
 
 ## Configuration
 

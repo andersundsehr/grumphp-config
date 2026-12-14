@@ -1,0 +1,9 @@
+services:
+  # the task "phplint" of GrumPHP (same service, tag and options), see PhpLintTask
+  GrumPHP\Task\PhpLint:
+    class: PLUS\GrumPHPConfig\GrumPHP\PhpLintTask
+    arguments:
+      - '@process_builder'
+      - '@formatter.raw_process'
+    tags:
+      - { name: grumphp.task, task: phplint }

@@ -12,6 +12,7 @@ Please open issues and pull requests in [andersundsehr/grumphp-config](https://g
 | `src/Composer/Plugin.php` | Creates and updates the configuration files in projects |
 | `src/RectorSettings.php`, `src/FractorSettings.php` | Rule sets and skips used by the generated `rector.php` and `fractor.php` |
 | `src/VersionUtility.php` | Reads the lowest PHP and TYPO3 version from the project's `composer.json` |
+| `src/GrumPHP/` | GrumPHP extension of the shared configuration: replaces the task `phplint` (`PhpLintTask`, runs php-parallel-lint in its installation directory) |
 | `grumphp.yml` | The shared GrumPHP configuration that projects import; also the configuration for this repository |
 | `rector.php`, `fractor.php`, `phpstan.neon` | Templates that the plugin copies into projects; also the configuration for this repository. The packages do not commit `rector.php` and `fractor.php`, they get them from the plugin |
 | `phpstan-disallowed-calls.neon` | Debug calls that PHPStan reports in projects (`spaze/phpstan-disallowed-calls`); `extra.phpstan.includes` in `composer.json` lets `phpstan/extension-installer` load it automatically |
