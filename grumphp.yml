@@ -84,6 +84,7 @@ grumphp:
       clear_cache: "%convention.fractor_clear-cache%"
       ignore_patterns: "%convention.fractor_ignore_pattern%"
   extensions:
+    - PLUS\GrumPHPConfig\GrumPHP\ExtensionLoader
     - PLUS\GrumPHPBomTask\ExtensionLoader
     - Andersundsehr\GrumPHPFractorTask\ExtensionLoader
     - PLUS\GrumPHPXliffTask\ExtensionLoader
